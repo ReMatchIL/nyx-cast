@@ -4,13 +4,20 @@ on:
   push:
     tags: ['v*']    # Mac minutes are pricey on a private repo: build on tags only
   workflow_dispatch:
+    inputs:
+      target:
+        description: What to build
+        type: choice
+        options: [all, tvos, android]
+        default: all
 
 permissions:
-  contents: write   # lets tag builds attach the IPA to a Release
+  contents: write   # lets tag builds attach files to a Release
 
 jobs:
   tvos:
     name: Apple TV app (unsigned IPA)
+    if: github.event_name == 'push' || inputs.target == 'all' || inputs.target == 'tvos'
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
@@ -61,3 +68,38 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           files: NyxCast.ipa
+
+  android:
+    name: Android sender (APK)
+    if: github.event_name == 'push' || inputs.target == 'all' || inputs.target == 'android'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.11.1'
+
+      - name: Build APK
+        working-directory: android
+        run: |
+          gradle --no-daemon assembleRelease
+          cp app/build/outputs/apk/release/app-release.apk ../NyxCast.apk
+          ls -lh ../NyxCast.apk
+
+      - name: Upload build artifact (raw .apk, not zipped)
+        uses: actions/upload-artifact@v7
+        with:
+          path: NyxCast.apk
+          archive: false
+
+      - name: Attach to Release (tags only)
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: NyxCast.apk
