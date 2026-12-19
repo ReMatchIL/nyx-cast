@@ -6,6 +6,7 @@ private let testStreamURL = URL(string: "https://devstreaming-cdn.apple.com/vide
 
 struct ContentView: View {
     @StateObject private var cast = CastController()
+    @StateObject private var mirror = MirrorController()
     @Environment(\.scenePhase) private var scenePhase
 
     private var version: String {
@@ -32,6 +33,9 @@ struct ContentView: View {
                     Text("\(cast.address):\(String(CastServer.port))")
                         .font(.system(.title3, design: .monospaced))
                         .foregroundStyle(.cyan)
+                    Text("Screen mirror on port \(String(MirrorController.port))")
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
                     Text(cast.lastEvent)
                         .font(.headline)
                         .foregroundStyle(.secondary)
@@ -50,13 +54,35 @@ struct ContentView: View {
                     .foregroundStyle(.tertiary)
             }
         }
-        .fullScreenCover(isPresented: $cast.isPlaying, onDismiss: { cast.stop() }) {
-            PlayerView(player: cast.player)
-                .ignoresSafeArea()
+        // One cover for both modes: a mirror session wins over a cast.
+        .fullScreenCover(isPresented: showingCover, onDismiss: {
+            cast.stop()
+            mirror.stop()
+        }) {
+            if mirror.isMirroring {
+                MirrorScreen(mirror: mirror)
+            } else {
+                PlayerView(player: cast.player)
+                    .ignoresSafeArea()
+            }
+        }
+        .onChange(of: mirror.isMirroring) { _, mirroring in
+            if mirroring { cast.player.pause() }
         }
         .onChange(of: scenePhase) { _, phase in
             if phase == .active { cast.refreshAddress() }
         }
+    }
+
+    private var showingCover: Binding<Bool> {
+        Binding(
+            get: { cast.isPlaying || mirror.isMirroring },
+            set: { shown in
+                if !shown {
+                    cast.stop()
+                    mirror.stop()
+                }
+            })
     }
 }
 
@@ -74,4 +100,27 @@ struct PlayerView: UIViewControllerRepresentable {
     func updateUIViewController(_ controller: AVPlayerViewController, context: Context) {
         if controller.player !== player { controller.player = player }
     }
+}
+
+/// Full-screen mirror of the phone. Menu on the Siri Remote ends it.
+struct MirrorScreen: View {
+    @ObservedObject var mirror: MirrorController
+
+    var body: some View {
+        MirrorLayerRepresentable(layer: mirror.displayLayer)
+            .ignoresSafeArea()
+            .background(Color.black)
+            .focusable()
+            .onExitCommand { mirror.stop() }
+    }
+}
+
+struct MirrorLayerRepresentable: UIViewRepresentable {
+    let layer: AVSampleBufferDisplayLayer
+
+    func makeUIView(context: Context) -> MirrorLayerView {
+        MirrorLayerView(video: layer)
+    }
+
+    func updateUIView(_ view: MirrorLayerView, context: Context) {}
 }

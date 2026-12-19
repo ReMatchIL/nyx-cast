@@ -1,6 +1,12 @@
 package com.yhirsh.nyxcast
 
+import android.Manifest
 import android.app.Activity
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.media.projection.MediaProjectionConfig
+import android.media.projection.MediaProjectionManager
+import android.os.Build
 import android.graphics.Color
 import android.graphics.Typeface
 import android.os.Bundle
@@ -20,6 +26,7 @@ class MainActivity : Activity() {
         const val EXTRA_URL = "nyxcast.url"
         const val EXTRA_TITLE = "nyxcast.title"
         private const val TEST_URL = "https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8"
+        private const val REQ_MIRROR = 7789
     }
 
     private lateinit var status: TextView
@@ -76,6 +83,13 @@ class MainActivity : Activity() {
         root.addView(button("⏹  Stop on TV") { send("Stopping…") { Tv.stop(it); "Stopped" } })
         root.addView(button("🐰  Cast test video") { cast(TEST_URL, "Test from Android") })
 
+        root.addView(label("Screen mirroring"))
+        root.addView(button("🖥  Mirror my screen") { askToMirror() })
+        root.addView(button("⏹  Stop mirroring") {
+            startService(Intent(this, MirrorService::class.java).setAction(MirrorService.ACTION_STOP))
+            status.text = "Mirroring stopped"
+        })
+
         root.addView(TextView(this).apply {
             text = "Tip: in any app, Share a video link → Nyx Cast, " +
                 "or pick Nyx Cast as the external player. Keep Nyx Cast open on the TV."
@@ -113,6 +127,45 @@ class MainActivity : Activity() {
     override fun onPause() {
         finder.stop()
         super.onPause()
+    }
+
+    private fun askToMirror() {
+        val address = tvField.text.toString().trim()
+        if (address.isEmpty()) {
+            status.text = "Type the TV address shown in Nyx Cast on the TV"
+            return
+        }
+        Tv.save(this, Tv.normalize(address))
+        if (Build.VERSION.SDK_INT >= 33 &&
+            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1)
+        }
+        val manager = getSystemService(MediaProjectionManager::class.java)
+        // Android 14+: ask for the whole screen, not a single app.
+        val intent = if (Build.VERSION.SDK_INT >= 34) {
+            manager.createScreenCaptureIntent(MediaProjectionConfig.createConfigForDefaultDisplay())
+        } else {
+            manager.createScreenCaptureIntent()
+        }
+        @Suppress("DEPRECATION")
+        startActivityForResult(intent, REQ_MIRROR)
+    }
+
+    @Deprecated("Framework Activity result API")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        @Suppress("DEPRECATION")
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode != REQ_MIRROR) return
+        if (resultCode != RESULT_OK || data == null) {
+            status.text = "Mirroring cancelled"
+            return
+        }
+        val tv = Tv.saved(this) ?: return
+        startForegroundService(Intent(this, MirrorService::class.java)
+            .putExtra(MirrorService.EXTRA_CODE, resultCode)
+            .putExtra(MirrorService.EXTRA_DATA, data)
+            .putExtra(MirrorService.EXTRA_TV, tv))
+        status.text = "🖥 Mirroring to $tv — stop from here or the notification"
     }
 
     private fun cast(url: String, title: String?) {
