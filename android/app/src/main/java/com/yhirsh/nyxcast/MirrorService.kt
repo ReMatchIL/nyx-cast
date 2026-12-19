@@ -1,16 +1,33 @@
 package com.yhirsh.nyxcast
 
+import android.Manifest
+import android.annotation.SuppressLint
 import android.app.Notification
+import android.Manifest
+import android.annotation.SuppressLint
 import android.app.NotificationChannel
+import android.Manifest
+import android.annotation.SuppressLint
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.graphics.drawable.Icon
 import android.hardware.display.DisplayManager
 import android.hardware.display.VirtualDisplay
+import android.media.AudioAttributes
+import android.media.AudioFormat
+import android.media.AudioManager
+import android.media.AudioPlaybackCaptureConfiguration
+import android.media.AudioRecord
 import android.media.MediaCodec
+import android.media.AudioAttributes
+import android.media.AudioFormat
+import android.media.AudioManager
+import android.media.AudioPlaybackCaptureConfiguration
+import android.media.AudioRecord
 import android.media.MediaCodecInfo
 import android.media.MediaFormat
 import android.media.projection.MediaProjection
@@ -31,11 +48,12 @@ import kotlin.math.max
 import kotlin.math.min
 
 /**
- * Screen mirror (v0.4, picture only): MediaProjection → VirtualDisplay → hardware H.264 encoder
- * → TCP to the Nyx Cast receiver on the Apple TV (port 7789).
+ * Screen mirror (v0.5: picture + sound): MediaProjection → VirtualDisplay → hardware H.264 encoder,
+ * plus app sound via AudioPlaybackCapture → raw PCM, all over one TCP link to the Apple TV (port 7789).
  *
  * Wire format per message: [type u8][flags u8][length u32 BE][payload]
- *   0 = hello (width, height as u32 BE) · 1 = SPS+PPS (Annex-B) · 2 = frame (Annex-B)
+ *   0 = hello (width, height, flags as u32 BE; flags bit 0 = sound follows)
+ *   1 = SPS+PPS (Annex-B) · 2 = frame (Annex-B) · 3 = audio (PCM 48 kHz stereo s16le, 20 ms)
  */
 class MirrorService : Service() {
 
@@ -43,12 +61,15 @@ class MirrorService : Service() {
         const val EXTRA_CODE = "code"
         const val EXTRA_DATA = "data"
         const val EXTRA_TV = "tv"
+        const val EXTRA_MUTE = "mute"
         const val ACTION_STOP = "com.yhirsh.nyxcast.STOP_MIRROR"
         const val PORT = 7789
         private const val CHANNEL = "mirror"
         private const val NOTIFICATION_ID = 7789
         private const val MAX_SIDE = 1920
         private const val TAG = "NyxCastMirror"
+        private const val SAMPLE_RATE = 48_000
+        private const val CHUNK_BYTES = 3_840 // 20 ms of 48 kHz stereo 16-bit
 
         @Volatile var running = false
             private set
@@ -67,6 +88,8 @@ class MirrorService : Service() {
     @Volatile private var pendingSize: Pair<Int, Int>? = null
     @Volatile private var currentSize: Pair<Int, Int>? = null
     private var finished = false
+    private var withSound = false
+    private var savedVolume = -1
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -76,6 +99,8 @@ class MirrorService : Service() {
             return START_NOT_STICKY
         }
         if (running) return START_NOT_STICKY
+
+        withSound = checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
 
         // Android 14+: the service must be in the foreground before the projection is fetched.
         startForegroundNow()
@@ -120,6 +145,7 @@ class MirrorService : Service() {
 
         running = true
         densityDpi = resources.displayMetrics.densityDpi
+        if (intent?.getBooleanExtra(EXTRA_MUTE, false) == true) mutePhone()
         thread(name = "nyxcast-mirror") { runMirror(tv) }
         return START_NOT_STICKY
     }
@@ -137,6 +163,7 @@ class MirrorService : Service() {
 
             val (w, h) = initialSize()
             startEncoder(w, h)
+            if (withSound) thread(name = "nyxcast-audio") { runAudio() }
             drain()
         } catch (e: Exception) {
             if (!stopping) Log.e(TAG, "mirror stopped", e)
@@ -199,9 +226,10 @@ class MirrorService : Service() {
         old?.let { runCatching { it.stop() }; runCatching { it.release() } }
         oldSurface?.release()
 
-        send(0, ByteArray(8).also {
+        send(0, ByteArray(12).also {
             putInt(it, 0, width)
             putInt(it, 4, height)
+            putInt(it, 8, if (withSound) 1 else 0)
         })
         currentSize = width to height
         Log.i(TAG, "encoding ${width}x$height")
@@ -238,6 +266,72 @@ class MirrorService : Service() {
                 }
             }
         }
+    }
+
+    // MARK: - Sound (worker thread)
+
+    /** Captures what apps are playing (media, games, unknown) and streams it as raw PCM. */
+    @SuppressLint("MissingPermission")
+    private fun runAudio() {
+        val mp = projection ?: return
+        val record = try {
+            val capture = AudioPlaybackCaptureConfiguration.Builder(mp)
+                .addMatchingUsage(AudioAttributes.USAGE_MEDIA)
+                .addMatchingUsage(AudioAttributes.USAGE_GAME)
+                .addMatchingUsage(AudioAttributes.USAGE_UNKNOWN)
+                .build()
+            val format = AudioFormat.Builder()
+                .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                .setSampleRate(SAMPLE_RATE)
+                .setChannelMask(AudioFormat.CHANNEL_IN_STEREO)
+                .build()
+            val minBuffer = AudioRecord.getMinBufferSize(
+                SAMPLE_RATE, AudioFormat.CHANNEL_IN_STEREO, AudioFormat.ENCODING_PCM_16BIT)
+            AudioRecord.Builder()
+                .setAudioFormat(format)
+                .setBufferSizeInBytes(max(minBuffer, CHUNK_BYTES * 4))
+                .setAudioPlaybackCaptureConfig(capture)
+                .build()
+        } catch (e: Exception) {
+            Log.e(TAG, "sound capture unavailable", e)
+            return
+        }
+
+        try {
+            record.startRecording()
+            val chunk = ByteArray(CHUNK_BYTES)
+            while (!stopping) {
+                var filled = 0
+                while (filled < CHUNK_BYTES && !stopping) {
+                    val n = record.read(chunk, filled, CHUNK_BYTES - filled)
+                    if (n <= 0) break
+                    filled += n
+                }
+                if (filled == CHUNK_BYTES) send(3, chunk.copyOf())
+                else if (!stopping) Thread.sleep(5)
+            }
+        } catch (e: Exception) {
+            if (!stopping) Log.e(TAG, "sound stopped", e)
+        } finally {
+            runCatching { record.stop() }
+            record.release()
+        }
+    }
+
+    /** Optional: silence the phone's media volume while mirroring, restored afterwards. */
+    private fun mutePhone() {
+        val am = getSystemService(AudioManager::class.java)
+        runCatching {
+            savedVolume = am.getStreamVolume(AudioManager.STREAM_MUSIC)
+            am.setStreamVolume(AudioManager.STREAM_MUSIC, 0, 0)
+        }
+    }
+
+    private fun restorePhoneVolume() {
+        if (savedVolume < 0) return
+        val am = getSystemService(AudioManager::class.java)
+        runCatching { am.setStreamVolume(AudioManager.STREAM_MUSIC, savedVolume, 0) }
+        savedVolume = -1
     }
 
     private fun bytes(buffer: java.nio.ByteBuffer): ByteArray {
@@ -279,18 +373,16 @@ class MirrorService : Service() {
         val notification = Notification.Builder(this, CHANNEL)
             .setSmallIcon(android.R.drawable.ic_menu_slideshow)
             .setContentTitle("Mirroring to Apple TV")
-            .setContentText("Your screen is showing on the TV")
+            .setContentText(if (withSound) "Screen and sound are on the TV" else "Your screen is showing on the TV")
             .setOngoing(true)
             .addAction(Notification.Action.Builder(
                 Icon.createWithResource(this, android.R.drawable.ic_menu_close_clear_cancel),
                 "Stop", stopIntent).build())
             .build()
 
-        if (Build.VERSION.SDK_INT >= 29) {
-            startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION)
-        } else {
-            startForeground(NOTIFICATION_ID, notification)
-        }
+        var types = ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
+        if (withSound) types = types or ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
+        startForeground(NOTIFICATION_ID, notification, types)
     }
 
     // MARK: - Teardown (main thread, idempotent)
@@ -310,6 +402,7 @@ class MirrorService : Service() {
         inputSurface = null
         projection?.let { runCatching { it.stop() } }
         projection = null
+        restorePhoneVolume()
 
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()

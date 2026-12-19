@@ -2,14 +2,8 @@ name: Build
 
 on:
   push:
-    tags: ['v*']    # Mac minutes are pricey on a private repo: build on tags only
+    tags: ['v*']
   workflow_dispatch:
-    inputs:
-      target:
-        description: What to build
-        type: choice
-        options: [all, tvos, android]
-        default: all
 
 permissions:
   contents: write   # lets tag builds attach files to a Release
@@ -17,7 +11,6 @@ permissions:
 jobs:
   tvos:
     name: Apple TV app (unsigned IPA)
-    if: github.event_name == 'push' || inputs.target == 'all' || inputs.target == 'tvos'
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
@@ -63,6 +56,12 @@ jobs:
           path: NyxCast.ipa
           archive: false
 
+      - name: Hand the IPA to the Pages job
+        uses: actions/upload-artifact@v4
+        with:
+          name: site-ipa
+          path: NyxCast.ipa
+
       - name: Attach to Release (tags only)
         if: startsWith(github.ref, 'refs/tags/')
         uses: softprops/action-gh-release@v2
@@ -71,7 +70,6 @@ jobs:
 
   android:
     name: Android sender (APK)
-    if: github.event_name == 'push' || inputs.target == 'all' || inputs.target == 'android'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -98,8 +96,63 @@ jobs:
           path: NyxCast.apk
           archive: false
 
+      - name: Hand the APK to the Pages job
+        uses: actions/upload-artifact@v4
+        with:
+          name: site-apk
+          path: NyxCast.apk
+
       - name: Attach to Release (tags only)
         if: startsWith(github.ref, 'refs/tags/')
         uses: softprops/action-gh-release@v2
         with:
           files: NyxCast.apk
+
+  # Fixed links that never expire: https://rematchil.github.io/nyx-cast/NyxCast.ipa / .apk
+  # Needs Settings → Pages → Source: "GitHub Actions" once; until then this job just fails quietly.
+  pages:
+    name: Publish fixed download links
+    needs: [tvos, android]
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: site-*
+          merge-multiple: true
+          path: site
+
+      - name: Download page
+        run: |
+          built="$(date -u '+%Y-%m-%d %H:%M UTC')"
+          short="${GITHUB_SHA::7}"
+          cat > site/index.html <<HTML
+          <!doctype html><html lang="en"><head><meta charset="utf-8">
+          <meta name="viewport" content="width=device-width,initial-scale=1"><title>Nyx Cast</title>
+          <style>
+          body{margin:0;min-height:100vh;display:grid;place-items:center;background:#0d081e;color:#eee;font:17px/1.5 system-ui,sans-serif}
+          main{padding:32px;max-width:420px;width:100%}
+          h1{font-size:40px;margin:0 0 4px;background:linear-gradient(90deg,#a98cff,#5fd3f3);-webkit-background-clip:text;color:transparent}
+          a{display:block;margin:14px 0;padding:16px 18px;border-radius:14px;background:#1d1640;color:#fff;text-decoration:none}
+          small{color:#8a84a8}
+          </style></head><body><main>
+          <h1>Nyx Cast</h1><small>Build ${short} · ${built}</small>
+          <a href="NyxCast.ipa">📺 Apple TV app (.ipa) — paste this link into Signulous</a>
+          <a href="NyxCast.apk">🤖 Android app (.apk) — open on the phone</a>
+          <small>YHirsh × Nyx</small>
+          </main></body></html>
+          HTML
+          ls -lh site
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+
+      - id: deploy
+        uses: actions/deploy-pages@v4

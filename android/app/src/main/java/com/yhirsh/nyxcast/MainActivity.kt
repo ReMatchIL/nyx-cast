@@ -13,6 +13,7 @@ import android.os.Bundle
 import android.text.InputType
 import android.view.Gravity
 import android.widget.Button
+import android.widget.CheckBox
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ScrollView
@@ -27,11 +28,13 @@ class MainActivity : Activity() {
         const val EXTRA_TITLE = "nyxcast.title"
         private const val TEST_URL = "https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8"
         private const val REQ_MIRROR = 7789
+        private const val REQ_PERMS = 7790
     }
 
     private lateinit var status: TextView
     private lateinit var tvField: EditText
     private lateinit var urlField: EditText
+    private lateinit var muteBox: CheckBox
     private var pendingTitle: String? = null
     private lateinit var finder: TvFinder
 
@@ -84,7 +87,16 @@ class MainActivity : Activity() {
         root.addView(button("🐰  Cast test video") { cast(TEST_URL, "Test from Android") })
 
         root.addView(label("Screen mirroring"))
-        root.addView(button("🖥  Mirror my screen") { askToMirror() })
+        root.addView(button("🖥  Mirror my screen + sound") { askToMirror() })
+        muteBox = CheckBox(this).apply {
+            text = "🔇 Silence the phone while mirroring"
+            setTextColor(Color.LTGRAY)
+            isChecked = getSharedPreferences("nyxcast", MODE_PRIVATE).getBoolean("mute", false)
+            setOnCheckedChangeListener { _, on ->
+                getSharedPreferences("nyxcast", MODE_PRIVATE).edit().putBoolean("mute", on).apply()
+            }
+        }
+        root.addView(muteBox)
         root.addView(button("⏹  Stop mirroring") {
             startService(Intent(this, MirrorService::class.java).setAction(MirrorService.ACTION_STOP))
             status.text = "Mirroring stopped"
@@ -136,10 +148,33 @@ class MainActivity : Activity() {
             return
         }
         Tv.save(this, Tv.normalize(address))
+
+        // Sound capture needs RECORD_AUDIO (Android's name for it; it only takes what apps play).
+        val missing = mutableListOf<String>()
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            missing += Manifest.permission.RECORD_AUDIO
+        }
         if (Build.VERSION.SDK_INT >= 33 &&
             checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
-            requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1)
+            missing += Manifest.permission.POST_NOTIFICATIONS
         }
+        if (missing.isNotEmpty()) {
+            requestPermissions(missing.toTypedArray(), REQ_PERMS)
+            return
+        }
+        launchCapture()
+    }
+
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode != REQ_PERMS) return
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            status.text = "No sound permission: mirroring picture only"
+        }
+        launchCapture()
+    }
+
+    private fun launchCapture() {
         val manager = getSystemService(MediaProjectionManager::class.java)
         // Android 14+: ask for the whole screen, not a single app.
         val intent = if (Build.VERSION.SDK_INT >= 34) {
@@ -164,7 +199,8 @@ class MainActivity : Activity() {
         startForegroundService(Intent(this, MirrorService::class.java)
             .putExtra(MirrorService.EXTRA_CODE, resultCode)
             .putExtra(MirrorService.EXTRA_DATA, data)
-            .putExtra(MirrorService.EXTRA_TV, tv))
+            .putExtra(MirrorService.EXTRA_TV, tv)
+            .putExtra(MirrorService.EXTRA_MUTE, muteBox.isChecked))
         status.text = "🖥 Mirroring to $tv — stop from here or the notification"
     }
 

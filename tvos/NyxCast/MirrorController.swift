@@ -1,10 +1,12 @@
-// Nyx Cast — screen mirror receiver (v0.4, picture only).
+// Nyx Cast — screen mirror receiver (v0.5: picture + sound).
 //
 // The phone connects to TCP port 7789 and sends messages framed as
 //   [type: UInt8][flags: UInt8][length: UInt32 big-endian][payload]
-// type 0 = hello   (payload: width, height as UInt32 BE)
+// type 0 = hello   (payload: width, height, flags as UInt32 BE; flags bit 0 = sound follows)
 // type 1 = config  (H.264 SPS + PPS, Annex-B with start codes)
 // type 2 = frame   (H.264 access unit, Annex-B)
+// type 3 = audio   (PCM 48 kHz stereo s16le, ~20 ms)
+// With sound on, every frame is held back by the audio path's latency so lips stay in sync.
 // Frames are converted to AVCC and shown right away on an AVSampleBufferDisplayLayer,
 // so the Apple TV's hardware decoder does the work with no buffering.
 
@@ -28,6 +30,10 @@ final class MirrorController: ObservableObject {
     private var format: CMVideoFormatDescription?
     private var sps: Data?
     private var pps: Data?
+
+    private let audio = AudioOut()
+    private var videoDelay: TimeInterval = 0
+    private let videoOut = DispatchQueue(label: "nyxcast.video")
 
     init() {
         displayLayer.videoGravity = .resizeAspect
@@ -110,6 +116,8 @@ final class MirrorController: ObservableObject {
     // MARK: - Decoding
 
     private func resetDecoder() {
+        audio.stop()
+        videoDelay = 0
         format = nil
         sps = nil
         pps = nil
@@ -123,11 +131,22 @@ final class MirrorController: ObservableObject {
                 let size = "\(payload.be32(at: 0))×\(payload.be32(at: 4))"
                 DispatchQueue.main.async { self.sourceSize = size }
             }
+            let withSound = payload.count >= 12 && (payload.be32(at: 8) & 1) == 1
+            if withSound {
+                audio.start()
+                videoDelay = audio.latency
+                NSLog("[NyxCast] sound on, video delay \(Int(videoDelay * 1000)) ms")
+            } else {
+                audio.stop()
+                videoDelay = 0
+            }
         case 1:
             for nal in H264.nalUnits(payload) { absorbParameterSet(nal) }
             rebuildFormat()
         case 2:
             enqueueFrame(payload)
+        case 3:
+            audio.enqueue(payload)
         default:
             break
         }
@@ -169,6 +188,14 @@ final class MirrorController: ObservableObject {
         if sawParameters { rebuildFormat() }
         guard let format, !avcc.isEmpty, let sample = H264.sampleBuffer(avcc: avcc, format: format) else { return }
 
+        if videoDelay > 0 {
+            videoOut.asyncAfter(deadline: .now() + videoDelay) { [weak self] in self?.show(sample) }
+        } else {
+            show(sample)
+        }
+    }
+
+    private func show(_ sample: CMSampleBuffer) {
         let renderer = displayLayer.sampleBufferRenderer
         if renderer.status == .failed {
             renderer.flush()
