@@ -1,11 +1,12 @@
 import SwiftUI
 import AVKit
 
-/// Apple's public HLS test stream (bip-bop). Swapped for real casts in v0.2.
+/// Apple's public HLS test stream (bip-bop), kept as a self-test button.
 private let testStreamURL = URL(string: "https://devstreaming-cdn.apple.com/videos/streaming/examples/img_bipbop_adv_example_fmp4/master.m3u8")!
 
 struct ContentView: View {
-    @State private var isPlaying = false
+    @StateObject private var cast = CastController()
+    @Environment(\.scenePhase) private var scenePhase
 
     private var version: String {
         let v = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "?"
@@ -19,27 +20,42 @@ struct ContentView: View {
                            startPoint: .top, endPoint: .bottom)
                 .ignoresSafeArea()
 
-            VStack(spacing: 40) {
+            VStack(spacing: 36) {
                 Text("Nyx Cast")
                     .font(.system(size: 96, weight: .bold, design: .rounded))
                     .foregroundStyle(LinearGradient(colors: [.purple, .cyan],
                                                     startPoint: .leading, endPoint: .trailing))
-                Text("Pipeline test · \(version)")
-                    .font(.title3)
-                    .foregroundStyle(.secondary)
+
+                VStack(spacing: 12) {
+                    Label("Ready to receive", systemImage: "dot.radiowaves.left.and.right")
+                        .font(.title2)
+                    Text("\(cast.address):\(String(CastServer.port))")
+                        .font(.system(.title3, design: .monospaced))
+                        .foregroundStyle(.cyan)
+                    Text(cast.lastEvent)
+                        .font(.headline)
+                        .foregroundStyle(.secondary)
+                }
 
                 Button {
-                    isPlaying = true
+                    cast.play(testStreamURL, title: "Test video")
                 } label: {
                     Label("Play test video", systemImage: "play.fill")
-                        .font(.title2)
-                        .padding(.horizontal, 40)
+                        .font(.title3)
+                        .padding(.horizontal, 30)
                 }
+
+                Text(version)
+                    .font(.footnote)
+                    .foregroundStyle(.tertiary)
             }
         }
-        .fullScreenCover(isPresented: $isPlaying) {
-            PlayerView(url: testStreamURL)
+        .fullScreenCover(isPresented: $cast.isPlaying, onDismiss: { cast.stop() }) {
+            PlayerView(player: cast.player)
                 .ignoresSafeArea()
+        }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active { cast.refreshAddress() }
         }
     }
 }
@@ -47,19 +63,15 @@ struct ContentView: View {
 /// Apple's own full-screen player, so the Siri Remote, scrubbing and
 /// the info panel all behave natively.
 struct PlayerView: UIViewControllerRepresentable {
-    let url: URL
+    let player: AVPlayer
 
     func makeUIViewController(context: Context) -> AVPlayerViewController {
         let controller = AVPlayerViewController()
-        let player = AVPlayer(url: url)
         controller.player = player
-        player.play()
         return controller
     }
 
-    func updateUIViewController(_ controller: AVPlayerViewController, context: Context) {}
-
-    static func dismantleUIViewController(_ controller: AVPlayerViewController, coordinator: ()) {
-        controller.player?.pause()
+    func updateUIViewController(_ controller: AVPlayerViewController, context: Context) {
+        if controller.player !== player { controller.player = player }
     }
 }

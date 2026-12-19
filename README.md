@@ -7,7 +7,7 @@ Cast from Android to the Apple TV — our own receiver, no Google Cast licence n
 
 | Part | Where | Status |
 |---|---|---|
-| Apple TV receiver (Swift, AVKit) | `tvos/` | v0.1 — pipeline test, plays one test stream |
+| Apple TV receiver (Swift, AVKit) | `tvos/` | v0.2 — receives casts on port 7788 (`POST /play {"url"}`, `/stop`, `GET /`), Bonjour `_nyxcast._tcp` |
 | Android sender (Share menu) | `android/` | planned |
 | NAS helper (transcode MKV/x265 → HLS via the Stremio server) | NAS | planned |
 
