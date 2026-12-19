@@ -1,0 +1,36 @@
+# XcodeGen spec — the .xcodeproj is generated on the CI Mac, never committed.
+name: NyxCast
+options:
+  bundleIdPrefix: com.yhirsh
+  deploymentTarget:
+    tvOS: "17.0"
+settings:
+  base:
+    MARKETING_VERSION: "0.1.0"
+    CURRENT_PROJECT_VERSION: "1"
+    SWIFT_VERSION: "5.0"
+targets:
+  NyxCast:
+    type: application
+    platform: tvOS
+    sources:
+      - NyxCast
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.yhirsh.nyxcast
+        PRODUCT_NAME: NyxCast
+        GENERATE_INFOPLIST_FILE: NO
+    info:
+      path: NyxCast/Info.plist
+      properties:
+        CFBundleDisplayName: Nyx Cast
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        UIRequiredDeviceCapabilities: [arm64]
+        UILaunchScreen: {}
+        UIUserInterfaceStyle: Dark
+        # Streams from the NAS may be plain http on the LAN later on.
+        NSAppTransportSecurity:
+          NSAllowsArbitraryLoads: true
+          NSAllowsLocalNetworking: true
+        NSLocalNetworkUsageDescription: Nyx Cast receives videos sent from your phone on the home network.

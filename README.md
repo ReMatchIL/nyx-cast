@@ -1,0 +1,20 @@
+# Nyx Cast
+
+Cast from Android to the Apple TV — our own receiver, no Google Cast licence needed.
+**YHirsh × Nyx**
+
+## Pieces
+
+| Part | Where | Status |
+|---|---|---|
+| Apple TV receiver (Swift, AVKit) | `tvos/` | v0.1 — pipeline test, plays one test stream |
+| Android sender (Share menu) | `android/` | planned |
+| NAS helper (transcode MKV/x265 → HLS via the Stremio server) | NAS | planned |
+
+## How a build reaches the TV
+
+1. Push a tag `vX.Y` → GitHub Actions builds `NyxCast.ipa` on a Mac, **unsigned**.
+2. The IPA lands on the tag's Release (and as a run artifact). Manual runs: Actions → Build → Run workflow.
+3. Signulous → **Upload & Sign App** → pick the IPA (or paste its URL) → install on the Apple TV.
+
+No Xcode needed locally: the project is generated on CI from `tvos/project.yml` with XcodeGen.
