@@ -3,11 +3,7 @@ package com.yhirsh.nyxcast
 import android.Manifest
 import android.annotation.SuppressLint
 import android.app.Notification
-import android.Manifest
-import android.annotation.SuppressLint
 import android.app.NotificationChannel
-import android.Manifest
-import android.annotation.SuppressLint
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
@@ -23,11 +19,6 @@ import android.media.AudioManager
 import android.media.AudioPlaybackCaptureConfiguration
 import android.media.AudioRecord
 import android.media.MediaCodec
-import android.media.AudioAttributes
-import android.media.AudioFormat
-import android.media.AudioManager
-import android.media.AudioPlaybackCaptureConfiguration
-import android.media.AudioRecord
 import android.media.MediaCodecInfo
 import android.media.MediaFormat
 import android.media.projection.MediaProjection
