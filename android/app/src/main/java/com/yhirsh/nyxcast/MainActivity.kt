@@ -86,6 +86,11 @@ class MainActivity : Activity() {
         root.addView(button("⏹  Stop on TV") { send("Stopping…") { Tv.stop(it); "Stopped" } })
         root.addView(button("🐰  Cast test video") { cast(TEST_URL, "Test from Android") })
 
+        root.addView(label("Apple TV remote"))
+        root.addView(button("🎮  Open the remote") {
+            startActivity(Intent(this, RemoteActivity::class.java))
+        })
+
         root.addView(label("Screen mirroring"))
         root.addView(button("🖥  Mirror my screen + sound") { askToMirror() })
         muteBox = CheckBox(this).apply {

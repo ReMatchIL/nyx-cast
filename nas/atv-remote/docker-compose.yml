@@ -1,0 +1,14 @@
+# Nyx Remote — Apple TV remote control for the Nyx Cast Android app.
+# Host network: it must reach the Apple TV on the LAN (pyatv), and phones reach it at 10.100.102.8:7790.
+services:
+  atv-remote:
+    build: .
+    container_name: atv-remote
+    network_mode: host
+    restart: unless-stopped
+    environment:
+      ATV_HOST: 10.100.102.18
+      PORT: "7790"
+      STATE_FILE: /data/state.json
+    volumes:
+      - ./data:/data

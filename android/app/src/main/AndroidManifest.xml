@@ -52,6 +52,19 @@
                 <data android:mimeType="application/vnd.apple.mpegurl" />
             </intent-filter>
         </activity>
+        <!-- Second launcher icon: straight to the remote. -->
+        <activity
+            android:name=".RemoteActivity"
+            android:exported="true"
+            android:label="TV Remote"
+            android:screenOrientation="portrait"
+            android:taskAffinity="com.yhirsh.nyxcast.remote">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+
         <service
             android:name=".MirrorService"
             android:exported="false"
